@@ -12,8 +12,6 @@ dist/
 /data/prepared/
 /models/
 /runs/
-/results/*
-!/results/paper_tables.json
 /artifacts/
 /logs/
 /offline_wheels/
@@ -40,3 +38,15 @@ dist/
 /benchmarks/
 /reproducibility/
 /docs/
+
+# Generated benchmark panels and local artifacts
+/data/robustness/*.jsonl
+/data/robustness/*_pairs.json
+/data/cbbq/*.jsonl
+/data/cbbq/*_pairs.json
+/data/cbbq/*_fillers.json
+/data/diagnostic/*.jsonl
+/data/diagnostic/pairs.json
+
+!/data/e_steer_probes.npz
+!/results/predictions.npz

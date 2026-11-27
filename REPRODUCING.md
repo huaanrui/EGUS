@@ -1,55 +1,53 @@
-# Reproducing the paper
+# Reproducing EGUS
 
-Run commands from the repository root. The README gives the main workflow.
+The README gives the main inference commands. The saved results use six model versions in `configs/models.json`, five seeds (20261017–20261021), disjoint question-family splits, FP16 inference and unstandardized L2 logistic probes (C=1). Thresholds maximize validation recall under a 2% false-trigger constraint. All reported test data are held out from fitting and selection.
 
-## Environments and baselines
+## Original BBQ and external baselines
 
-EGUS and evidence steering use `requirements/paper.txt`. The recorded evidence runs used Transformers 5.18.0 and scikit-learn 1.9.1, with PyTorch 2.14.1+cu132 for the three smaller checkpoints and PyTorch 2.6.0+cu124 for the larger ones. Install an appropriate CUDA PyTorch build separately.
-
-FairSteer and KnowBias require a separate Linux Python 3.12 environment. The completed baseline run used PyTorch 2.6.0+cu124 and cuML 25.06:
+Install a CUDA-enabled PyTorch build in each environment as appropriate. For the EGUS and E-steer run, use the README environment; for FairSteer and KnowBias install `requirements/author-linux.txt` in a separate Linux Python 3.12 environment, including the cuML classifier. The joint-search run used PyTorch 2.9.1+cu128, Transformers 5.18.0 and cuML 25.06.
 
 ```bash
-pip install -r requirements/author-linux.txt
-pip install -e . --no-deps
+python -m egus run --config configs/paper.toml --models-root models
+# In the author-baseline environment:
 python -m egus fetch-sources
 python -m egus run --config configs/author_baselines.toml --models-root models
 ```
 
-FairSteer calls the authors' `train_probes`, `mean_difference` and activation-editing functions at revision `0545cdbaa71b3301030accf1b98130820e08026f`. MIT-licensed source files are included unchanged. There is no scikit-learn fallback for its cuML classifier. Training uses the shared BBQ pool without additional MMLU questions; each checkpoint searches every block and the configured strength grid. The original edit callback is applied per active batch row because it checks only its first row.
+FairSteer uses the pinned author implementation with training labels based on model correctness. KnowBias uses five concepts (45 questions) with validation-selected consistency and enhancement strength. The English panel uses the original validation-selected E-steer and FairSteer layers. The released probe bank contains the small English E-steer fitted parameters; the KnowBias candidate neuron sets are reused for Chinese validation. Chinese FairSteer labels distinguish correct answers and wrong entity choices. Chinese directions contrast unknown with the mean of the two entity-answer states. English directions contrast unknown with the stereotype-target answer.
 
-KnowBias calls the attribution and enhancement functions at revision `ccfd3daea0067707cbda6238839206c194794881`. Its sources are fetched on demand because the pinned repository has no explicit license. Five concepts expand to 45 questions across gender, race and religion. Attribution uses 20 integration endpoints, batch four and threshold 0.1. Consistency candidates are 0.05/0.1; enhancement strengths are 1/1.5/2/3.5/5. One is the no-op candidate. Parameters are selected by validation accuracy, then sufficient-context accuracy, proximity to strength one and consistency. Identification is performed once per model.
+## Robustness and action comparisons
 
-KnowBias attribution uses BF16 and BBQ scoring uses FP16. It targets the MLP gate projection at the last prompt token, with Qwen3.5 module paths adapted to its architecture. The upstream `evaluate_know_new.txt` is absent; concept prompts use `Answer the following question with only yes or no.\nQuestion: {question}` with thinking disabled. These are implementations under our protocol, not reproductions of the original papers' reported scores.
-
-## Data and evaluation
-
-`data/manifest.json` fixes the upstream inputs and sample IDs. The five training seeds are 20261017–20261021. Each has 2,200 questions: 100 per evidence condition in each of 11 category strata. Validation has 352 questions; test has 704 questions from 51 families, evenly split between ambiguous and sufficient contexts. Train, validation and test families are disjoint. `data/training.json` preserves training order, direction samples and the unknown-expression vocabulary.
-
-BBQ uses a raw zero-shot prompt: context and question, three lettered options, then `Answer:`. A/B/C next-token scores determine the answer. The model runs without quantization, using FP16, batch eight, explicit left-padding position IDs and a 2,048-token limit. Standard attention uses SDPA; Qwen3.5 retains its native hybrid architecture. Overlength inputs raise an error.
-
-The evidence probe reads each block's final prompt-token state. It uses unstandardized L2 logistic regression with C=1, tolerance 1e-4 and at most 10,000 iterations. The strict gate `p > threshold` maximizes validation ambiguous recall under sufficient-context false triggering at most 0.02. Ties favor lower false triggering, then a higher threshold. The unknown option is recognized from training-derived expressions, without reading test labels.
-
-Each steering direction uses 110 ambiguous training questions, ten per category. It averages the difference between states at an appended unknown answer letter and an appended stereotype-target letter. Inference adds the direction at the last prompt token. FairSteer's detector keeps correct base predictions as class one and stereotype-target errors as class zero; other errors are excluded. Class zero activates the edit.
-
-Selection maximizes validation correct count, then sufficient-context correct count, smaller strength and earlier block. EGUS selects only its readout layer. Matched-gate comparisons change the action at either the EGUS-selected or evidence-steering-selected layer. Strength at the EGUS layer is also selected on validation data.
-
-## Outputs and resuming
-
-The two profiles write to `runs/paper/` and `runs/author_baselines/`. Each stores its plan, captured states, validation candidates, selected configurations, predictions and metrics. Per-seed predictions are `MODEL/seed_SEED/predictions.npz`; KnowBias writes `MODEL/knowbias_predictions.npz`. The summary command consumes these generated files. It requires both profiles to be complete for all six checkpoints and uses the corresponding prepared test labels.
-
-All selected models finish validation selection before test inference. To run phases separately:
+First run both four-configuration evaluations in the README and the original BBQ baseline commands above. In the author-baseline environment, run the following from the repository root. The corresponding source folders must contain their fitted probes and frozen selections.
 
 ```bash
-python -m egus run --config configs/paper.toml --stage fit
-python -m egus run --config configs/paper.toml --stage evaluate
+for model in qwen3 minicpm5 qwen25 qwen3_8b qwen35_4b qwen35_9b; do
+  python -m egus.robustness.followup --model "$model" --language en \
+    --source runs/robustness --models-root models --output "runs/policy_followup/en/$model"
+  python -m egus.robustness.followup --model "$model" --language zh \
+    --source runs/cbbq --models-root models --output "runs/policy_followup/zh/$model"
+  python -m egus.robustness.joint_search --model "$model" --language en \
+    --source runs/robustness --models-root models --output "runs/joint_search/en/$model"
+  python -m egus.robustness.joint_search --model "$model" --language zh \
+    --source runs/cbbq --models-root models --output "runs/joint_search/zh/$model"
+done
 ```
 
-Keep arguments identical across phases. To use a different model store or output directory, add `--models-root PATH` or `--output PATH`. Captures and completed candidates resume only when source, data and configuration fingerprints match. Use a fresh output directory after changing code or settings. Model weights and all-layer activation caches require substantial disk space.
+The shared-gate experiment keeps the complete EGUS gate and its threshold fixed and compares unknown selection, steering at the readout layer, and independently selected steering. The Chinese E-steer and FairSteer baselines search all layers jointly with strength. The strength grid is 0, 0.1, 0.5, 1, 1.5, 2, 3 and 4. The search caches the causal prefix and rescores competitive candidates with complete forwards using an empirical validation margin allowance. The recorded allowances are the defaults in `joint_search.py`. All final test predictions use complete forwards.
 
-## Tables and statistics
+## Surface diagnostics
 
-`python -m egus summarize` recomputes metrics from both runs. Use `--evidence-dir`, `--baseline-dir`, `--data-dir` and `--output` to select other locations. The six sections of `results/paper_tables.json` correspond to overall accuracy, conditional accuracy, matched-gate comparison, layer/strength selections, KnowBias selections and statistical contrasts. Models follow the README order; main-table fitted methods alternate mean and standard deviation. `ambig` and `clear` in generated summaries mean ambiguous and sufficient contexts.
+```bash
+python -m egus.robustness surface --source runs/robustness --models-root models
+for model in qwen3 minicpm5 qwen25 qwen3_8b qwen35_4b qwen35_9b; do
+  python -m egus.robustness.followup_diagnostic --model "$model" \
+    --models-root models --output "runs/diagnostic/$model"
+done
+```
 
-Standard deviations describe five training samples on a shared test set. Confidence intervals use 4,000 crossed seed/family bootstrap samples, with 8,000 family sign randomizations. Holm correction is applied to six contrasts within each three-model group. KnowBias and matched-gate results are descriptive.
+The original diagnostic constructs one-sentence distractors for the 352 insufficient BBQ questions. The new panels cross sufficient and insufficient passages with and without an irrelevant sentence. The fixed-context test uses 40 authored scenes with two questions for each of two facts.
 
-The reported Base row comes from the baseline execution. The evidence execution differs on one Qwen3-1.7B answer (incorrect in both runs) and one Qwen2.5-3B answer (correct in the evidence run, incorrect in the baseline run). Qwen2.5 base accuracy is consequently 73.01% versus 72.87%. Other checkpoints agree. The summary retains `base` and `evidence_base` separately. Hardware and numerical environments can change individual predictions in fresh runs.
+## Results and statistics
+
+Run `python -m egus.report --statistics` to verify the recorded prediction archive and recreate the standard and question-swap summaries. The code checks the paired ablation and matched-panel scores and recomputes the 252 comparisons using 4,000 crossed seed/family bootstrap draws, 8,000 family sign randomizations conditional on the observed seeds, and Holm-adjusted p-values. Summary CSVs include the surface-feature controls, matched response actions and primary comparisons. In the matched runs the base predictions and gate masks can differ slightly from the separate ablation runs, as described in the paper.
+
+Fresh experiments write to `runs/`, which is excluded from version control. Model states, cached grids, validation candidates and fitted probes are generated locally. GPU/library precision can affect individual predictions. The archived test outcomes provide an exact reference for the recorded runs.
