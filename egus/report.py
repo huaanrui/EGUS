@@ -78,7 +78,7 @@ def standard_rows(z):
     for model in MODELS:
         folder = f"bbq_original/{model}"
         for method, key in (
-            ("Base", "baselines/base"),
+            ("Base", "base"),
             ("KnowBias", "baselines/knowbias/prediction"),
             ("FairSteer", "baselines/fairsteer/prediction"),
             ("E-steer", "baselines/e_steer/prediction"),

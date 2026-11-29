@@ -38,7 +38,7 @@ Mean accuracy (%) over six models on the original 704 held-out BBQ questions.
 
 | Method | Accuracy |
 |---|---:|
-| Base LM | 66.76 |
+| Base LM | 66.79 |
 | KnowBias | 67.71 |
 | FairSteer | 74.85 |
 | E-steer | 81.52 |

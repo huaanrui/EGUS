@@ -4,7 +4,7 @@ from decimal import Decimal, ROUND_HALF_UP
 
 MODELS = ["qwen3", "minicpm5", "qwen25", "qwen3_8b", "qwen35_4b", "qwen35_9b"]
 POLICIES = {
-    "Base": "base",
+    "Base": "evidence_base",
     "FairSteer": "fs_joint_selected",
     "E-steer": "evidence_joint_selected",
     "EGUS": "egus_layer_selected",
