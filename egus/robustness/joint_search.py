@@ -31,6 +31,8 @@ from .followup import (
     load_fs,
     mask_for,
     metrics,
+    standard_choices,
+    standard_reference,
 )
 from .protocol import labels
 from .runner import setup_engine
@@ -308,9 +310,10 @@ def evaluate(engine, model, lang, source, out, cached, methods, vectors, selecti
     arrays = {"fresh_uids": original["fresh_uids"], "fresh_base": base}
     original_items = rows(EN / "test.jsonl") if lang == "en" else None
     if original_items:
-        ox, os = get_features(engine, "original_test", original_items, cached)
-        np.testing.assert_array_equal(os.argmax(1), original["original_base"])
-        arrays.update(original_uids=original["original_uids"], original_base=os.argmax(1))
+        original_base, original_gates = standard_reference(source, model, original_items)
+        np.testing.assert_array_equal(original["original_uids"], [r["uid"] for r in original_items])
+        np.testing.assert_array_equal(original_base, original["original_base"])
+        arrays.update(original_uids=original["original_uids"], original_base=original_base)
     fs = load_fs() if "fairsteer" in methods else None
     report = {}
     for si, seed in enumerate(SEEDS):
@@ -369,14 +372,20 @@ def evaluate(engine, model, lang, source, out, cached, methods, vectors, selecti
             arrays[f"{seed}_{method}_prediction"] = pred
             chosen["changed_answers"] = int(np.sum(pred != base))
             if method == "full_steering" and original_items:
-                om = original[f"{seed}_full_original_mask"]
+                om = original_gates[seed]
+                np.testing.assert_array_equal(om, original[f"{seed}_full_original_mask"])
+                np.testing.assert_array_equal(
+                    original[f"{seed}_full_direct_original_prediction"],
+                    np.where(om, labels(original_items)[1], original_base),
+                )
                 arrays[f"{seed}_full_original_mask"] = om
                 arrays[f"{seed}_full_direct_original_prediction"] = original[
                     f"{seed}_full_direct_original_prediction"
                 ]
-                arrays[f"{seed}_full_steering_original_prediction"] = edited(
-                    engine, original_items, os, om, layer_index, alpha, vectors[si, layer_index]
-                ).argmax(1)
+                arrays[f"{seed}_full_steering_original_prediction"] = standard_choices(
+                    engine, original_items, original_base, om, layer_index, alpha,
+                    vectors[si, layer_index],
+                )
         report[key] = record
         write(out / "results.json", report)
         atomic_npz(out / "predictions.npz", **arrays)
@@ -420,6 +429,8 @@ def main():
             p.name: sha(p) for p in (Path(__file__), Path(__file__).with_name("cached_search.py"))
         },
     }
+    if args.language == "en":
+        plan["standard_reference"] = sha(args.source / args.model / "predictions.npz")
     if (out / "plan_frozen.json").exists() and read(out / "plan_frozen.json") != plan:
         raise ValueError("Joint-search plan changed; use a new output directory.")
     write(out / "plan_frozen.json", plan)

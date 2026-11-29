@@ -41,10 +41,11 @@ class RobustnessProtocol(unittest.TestCase):
 
     def test_release_predictions(self):
         from egus.config import ROOT
-        from egus.report import check_panel, standard_rows, question_rows
+        from egus.report import check_matched_original, check_panel, standard_rows, question_rows
 
         with np.load(ROOT / "results/predictions.npz", allow_pickle=False) as saved:
             check_panel(saved, ROOT / "results")
+            check_matched_original(saved, ROOT / "results")
             original = standard_rows(saved)
             question = question_rows(saved)
         self.assertEqual(len(original), 36)

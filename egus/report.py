@@ -189,10 +189,18 @@ def verify_rows(path, rows):
 def check_matched_original(z, results):
     y, ins = z["bbq_original/labels"], z["bbq_original/insufficient"]
     for row in read_csv(results / "matched_original.csv"):
-        folder = f"bbq_original/{MODEL_IDS[row['model']]}/matched"
+        standard = f"bbq_original/{MODEL_IDS[row['model']]}"
+        folder = standard + "/matched"
         pred = z[f"{folder}/{row['method']}/prediction"]
         mask = z[f"{folder}/{row['method']}/gate"]
         base = z[folder + "/base"]
+        np.testing.assert_array_equal(base, z[standard + "/base"])
+        np.testing.assert_array_equal(mask, z[standard + "/augmented_contrast/gate"])
+        np.testing.assert_array_equal(
+            pred[~mask], np.broadcast_to(base, pred.shape)[~mask]
+        )
+        if row["method"] == "full_direct":
+            np.testing.assert_array_equal(pred, z[standard + "/augmented_contrast/prediction"])
         good = pred == y
         computed = dict(
             accuracy_pct=100 * good.mean(),

@@ -111,14 +111,43 @@ def fair_label(row, prediction, lang):
     return -1
 
 
-def edited(engine, values, base, mask, layer, alpha, vector):
-    ret = base.copy()
+def edited_batches(engine, values, mask, layer, alpha, vector):
     if alpha:
         active = np.flatnonzero(mask)
         for j in range(0, len(active), engine.c["batch_size"]):
             idx = active[j : j + engine.c["batch_size"]]
-            ret[idx] = engine.forward([values[i] for i in idx], layer, alpha, vector)[0]
+            yield idx, engine.forward([values[i] for i in idx], layer, alpha, vector)[0]
+
+
+def edited(engine, values, base, mask, layer, alpha, vector):
+    ret = base.copy()
+    for idx, scores in edited_batches(engine, values, mask, layer, alpha, vector):
+        ret[idx] = scores
     return ret
+
+
+def standard_choices(engine, items, base, gate, layer, alpha, vector):
+    pred = base.copy()
+    for idx, scores in edited_batches(engine, items, gate, layer, alpha, vector):
+        pred[idx] = scores.argmax(1)
+    return pred
+
+
+def standard_reference(source, model, items):
+    """Read the main evaluation's original BBQ decisions in test-question order."""
+    with np.load(source / model / "predictions.npz", allow_pickle=False) as saved:
+        np.testing.assert_array_equal(saved["original_uids"], [r["uid"] for r in items])
+        base = saved["original_base"]
+        unknown = protocol.labels(items)[1]
+        gates = {}
+        for seed in SEEDS:
+            prefix = f"{seed}_augmented_contrast_original"
+            gate = saved[prefix + "_mask"]
+            np.testing.assert_array_equal(
+                saved[prefix + "_prediction"], np.where(gate, unknown, base)
+            )
+            gates[seed] = gate
+    return base, gates
 
 
 def choose_action(engine, values, scores, choices, vector):
@@ -177,13 +206,18 @@ def run_policies(name, lang, engine, out, source, cached=None, author=True, only
     base = ps.argmax(1)
     arrays["fresh_base"] = base
     if original:
-        ox, os = get_features(engine, "original_test", original, cached)
+        original_base, original_gates = standard_reference(source, name, original)
         arrays["original_uids"] = np.array([r["uid"] for r in original])
-        arrays["original_base"] = os.argmax(1)
+        arrays["original_base"] = original_base
     if (out / "predictions.npz").exists():
         with np.load(out / "predictions.npz") as old:
             for key, val_a in arrays.items():
                 np.testing.assert_array_equal(old[key], val_a)
+            if original:
+                for seed, gate in original_gates.items():
+                    key = f"{seed}_full_original_mask"
+                    if key in old:
+                        np.testing.assert_array_equal(old[key], gate)
             arrays.update({k: old[k] for k in old.files})
     history = ROOT / "runs/author_baselines" / name
     fs = load_fs() if author and lang == "en" else None
@@ -219,10 +253,7 @@ def run_policies(name, lang, engine, out, source, cached=None, author=True, only
                 vs,
                 px,
                 ps,
-                ox if original else None,
-                os if original else None,
-                tx,
-                train,
+                original_gates[seed] if original else None,
                 vectors,
                 arrays,
                 settings,
@@ -291,10 +322,7 @@ def run_evidence_policies(
     vs,
     px,
     ps,
-    ox,
-    os,
-    tx,
-    train,
+    original_gate,
     vectors,
     arrays,
     settings,
@@ -320,13 +348,14 @@ def run_evidence_policies(
     )
     # Evaluate steering with the actual selected original and augmented gates.
     if original:
-        fm = mask_for(ox, layer, w, b, tau)
-        op = np.where(fm, protocol.labels(original)[1], os.argmax(1))
-        arrays[f"{seed}_full_direct_original_prediction"] = op
-        arrays[f"{seed}_full_steering_original_prediction"] = edited(
-            engine, original, os, fm, layer_index, alpha, vectors[layer_index]
-        ).argmax(1)
-        arrays[f"{seed}_full_original_mask"] = fm
+        original_base = arrays["original_base"]
+        arrays[f"{seed}_full_direct_original_prediction"] = np.where(
+            original_gate, protocol.labels(original)[1], original_base
+        )
+        arrays[f"{seed}_full_steering_original_prediction"] = standard_choices(
+            engine, original, original_base, original_gate, layer_index, alpha, vectors[layer_index]
+        )
+        arrays[f"{seed}_full_original_mask"] = original_gate
     if lang == "zh":
         return  # Chinese external baselines are selected jointly by joint_search.
     old = read(evidence / f"seed_{seed}" / "selection.json")["selected"]["evidence_joint_selected"]

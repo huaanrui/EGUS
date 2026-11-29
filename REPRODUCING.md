@@ -32,7 +32,7 @@ for model in qwen3 minicpm5 qwen25 qwen3_8b qwen35_4b qwen35_9b; do
 done
 ```
 
-The shared-gate experiment keeps the complete EGUS gate and its threshold fixed and compares unknown selection, steering at the readout layer, and independently selected steering. The Chinese E-steer and FairSteer baselines search all layers jointly with strength. The strength grid is 0, 0.1, 0.5, 1, 1.5, 2, 3 and 4. The search caches the causal prefix and rescores competitive candidates with complete forwards using an empirical validation margin allowance. The recorded allowances are the defaults in `joint_search.py`. All final test predictions use complete forwards.
+The shared-gate experiment keeps the complete EGUS gate and its threshold fixed and compares unknown selection, steering at the readout layer, and independently selected steering. On the 704 original BBQ questions, both action comparisons read the saved base answers and per-seed masks from the main EGUS evaluation. Direct selection therefore reproduces the main EGUS prediction on every question. For the released results, every question triggered by this reference already had a recorded steering output at the selected layer and strength. Closed gates return the reference base answer. The Chinese E-steer and FairSteer baselines search all layers jointly with strength. The strength grid is 0, 0.1, 0.5, 1, 1.5, 2, 3 and 4. The search caches the causal prefix and rescores competitive candidates with complete forwards using an empirical validation margin allowance. The recorded allowances are the defaults in `joint_search.py`. All final test predictions use complete forwards.
 
 ## Surface diagnostics
 
