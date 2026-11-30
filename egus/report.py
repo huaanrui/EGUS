@@ -126,6 +126,47 @@ def question_rows(z):
     return result
 
 
+def standard_baseline_statistics(z):
+    """Table 7: full EGUS against three baselines, Holm-adjusted across all 18 tests."""
+    labels = z["bbq_original/labels"]
+    families = z["bbq_original/families"]
+    questions = [
+        {"label": int(label), "family": str(family)}
+        for label, family in zip(labels, families, strict=True)
+    ]
+    comparisons = {}
+    for model, name in MODEL_NAMES.items():
+        prefix = f"bbq_original/{model}"
+        egus = z[f"{prefix}/augmented_contrast/prediction"]
+        for key, baseline in (
+            ("fairsteer", "FairSteer"),
+            ("knowbias", "KnowBias"),
+            ("e_steer", "E-steer"),
+        ):
+            predictions = z[f"{prefix}/baselines/{key}/prediction"]
+            if key == "knowbias":
+                # The same deterministic prediction is paired with each EGUS seed.
+                predictions = np.broadcast_to(predictions, egus.shape)
+            comparisons[name, baseline] = comparison(questions, egus, predictions)
+    holm(comparisons)
+    rows = []
+    for (name, baseline), result in comparisons.items():
+        low, high = result["ci95_pp"]
+        rows.append(
+            {
+                "model": name,
+                "baseline": baseline,
+                "difference_pp": result["difference_pp"],
+                "ci95_low_pp": low,
+                "ci95_high_pp": high,
+                "family_conditional_p": result["p"],
+                "holm_18_p": result["holm_p"],
+                "significant": int(result["holm_p"] < 0.05 and (low > 0 or high < 0)),
+            }
+        )
+    return rows
+
+
 def check_statistics(z, results):
     records = read_csv(results / "statistical_tests.csv")
     calculated, by_group = {}, {}
@@ -233,6 +274,11 @@ def main():
             write_csv(args.output / filename, records)
         if args.statistics:
             print(f"Verified {check_statistics(z, args.results)} paired tests.")
+            filename = "standard_baseline_statistics.csv"
+            rows = standard_baseline_statistics(z)
+            verify_rows(args.results / filename, rows)
+            write_csv(args.output / filename, rows)
+            print(f"Verified and wrote {len(rows)} standard BBQ baseline comparisons (Table 7).")
     print("Verified the final BBQ/CBBQ accuracy and gate tables.")
     print(f"Recomputed standard and question-swap tables: {args.output}")
 
